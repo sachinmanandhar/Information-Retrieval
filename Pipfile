@@ -11,6 +11,11 @@ requests = "*"
 numpy = "*"
 nltk = "*"
 rich = "*"
+schedule = "*"
+fastapi = "*"
+scikit-learn = "*"
+uvicorn = "*"
+celery = "*"
 
 [dev-packages]
 

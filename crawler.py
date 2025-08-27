@@ -32,6 +32,17 @@ class CoventryPublicationsCrawler:
         self.max_requests_per_minute = 12  # Maximum 12 requests per minute (60/5)
         self.last_request_time = 0
         
+        # Author crawling settings
+        self.should_crawl_author_profiles = True  # Whether to crawl author profiles
+        self.max_authors_per_publication = 10  # Limit authors per publication to avoid excessive crawling
+        self.should_crawl_authors_directly = True  # Whether to crawl the main persons page directly
+        
+        # Publication detail crawling settings
+        self.should_crawl_publication_details = False  # Whether to crawl individual publication pages for details (slower but more complete)
+        
+        # Publication type filtering - disabled to crawl all types
+        self.allowed_publication_types = None  # Process all publication types
+        
         print(f"Initialized crawler with delay: {self.delay} seconds (respects robots.txt Crawl-Delay: 5)")
         print(f"Maximum requests per minute: {self.max_requests_per_minute}")
 
@@ -63,6 +74,285 @@ class CoventryPublicationsCrawler:
         
         self.last_request_time = time_module.time()
         print(f"Request completed at {time_module.strftime('%H:%M:%S')} - next request in {self.min_delay}s")
+
+    def crawl_author_profiles(self):
+        """
+        Crawl author profiles from the main persons page.
+        Based on the old file's logic but adapted for the specific school.
+        """
+        try:
+            print("\n" + "="*60)
+            print("AUTHOR PROFILE CRAWLING")
+            print("="*60)
+            
+            # Navigate to the main persons page for the specific school
+            persons_url = f"{self.base_url}/en/organisations/fbl-school-of-economics-finance-and-accounting/persons/"
+            print(f"Navigating to: {persons_url}")
+            self.driver.get(persons_url)
+            
+            # Polite delay after page load
+            self._polite_delay("persons page load")
+            
+            # Handle cookie banner if it appears
+            self._handle_cookie_banner()
+            
+            # Get all author profile links
+            author_links = self.driver.find_elements(By.CSS_SELECTOR, "a.link.person")
+            print(f"Found {len(author_links)} author profile links")
+            
+            for i, author_link in enumerate(author_links):
+                try:
+                    author_url = author_link.get_attribute('href')
+                    author_name = author_link.text.strip()
+                    
+                    if author_url and author_url not in self.processed_urls:
+                        print(f"\nProcessing author {i+1}/{len(author_links)}: {author_name}")
+                        
+                        # Crawl individual author profile
+                        author_data = self._crawl_single_author_profile(author_url, author_name)
+                        
+                        if author_data:
+                            self.authors_data[author_name] = author_data
+                            self.processed_urls.add(author_url)
+                        
+                        # Polite delay between authors
+                        if (i + 1) % 3 == 0:  # Every 3 authors
+                            self._polite_delay("author profile batch processing")
+                            
+                except Exception as e:
+                    print(f"Error processing author {i+1}: {e}")
+                    continue
+            
+            print(f"\n✓ Successfully processed {len(self.authors_data)} author profiles")
+            return True
+            
+        except Exception as e:
+            print(f"Error during author profile crawling: {e}")
+            return False
+
+    def _crawl_single_author_profile(self, author_url: str, author_name: str):
+        """
+        Crawl a single author's profile page to extract publications and other data.
+        Based on the old file's threadRipper logic.
+        
+        Args:
+            author_url: URL of the author's profile page
+            author_name: Name of the author
+            
+        Returns:
+            Dictionary with author information and publications
+        """
+        try:
+            # Navigate to author profile page
+            self.driver.get(author_url)
+            
+            # Polite delay after author profile page load
+            self._polite_delay("individual author profile load")
+            
+            # Handle cookie banner if it appears
+            self._handle_cookie_banner()
+            
+            author_data = {
+                'name': author_name,
+                'profile_url': author_url,
+                'publications': []
+            }
+            
+            # Extract author name from profile header (verify it matches)
+            try:
+                header_name = self.driver.find_element(By.CSS_SELECTOR, "div.header.person-details h1").text.strip()
+                author_data['header_name'] = header_name
+            except:
+                author_data['header_name'] = author_name
+            
+            # Try to expand hidden author lists
+            self._maybe_expand_authors(self.driver)
+            
+            # Check if author has "Research Output" button (like in old file)
+            research_output_btn = self.driver.find_elements(By.CSS_SELECTOR, ".portal_link.btn-primary.btn-large")
+            
+            if research_output_btn:
+                # Click on "Research Output" button and extract publications
+                for btn in research_output_btn:
+                    if "research output" in btn.text.lower():
+                        try:
+                            # Click the research output button
+                            self.driver.execute_script("arguments[0].click();", btn)
+                            
+                            # Wait for page to load
+                            time.sleep(2)
+                            
+                            # Extract publications from research output page
+                            publications = self._extract_publications_from_research_output()
+                            author_data['publications'].extend(publications)
+                            
+                            print(f"  ✓ Extracted {len(publications)} publications from research output")
+                            break
+                            
+                        except Exception as e:
+                            print(f"  ✗ Error clicking research output button: {e}")
+                            continue
+            
+            # Fallback: Extract publications from author's main page
+            if not author_data['publications']:
+                try:
+                    publications = self._extract_publications_from_main_page()
+                    author_data['publications'].extend(publications)
+                    print(f"  ✓ Extracted {len(publications)} publications from main page")
+                except Exception as e:
+                    print(f"  ✗ Error extracting from main page: {e}")
+            
+            # Extract additional author information using robust methods
+            try:
+                # Extract abstract/bio if available
+                author_data['bio'] = self._extract_abstract_robust(self.driver)
+                
+                # Extract additional metadata
+                author_data['metadata'] = self._extract_author_metadata(self.driver)
+                
+            except Exception as e:
+                print(f"  ✗ Error extracting additional author info: {e}")
+            
+            return author_data
+            
+        except Exception as e:
+            print(f"Error crawling author profile for {author_name}: {e}")
+            return None
+
+    def _extract_publications_from_research_output(self):
+        """
+        Extract publications from the research output page.
+        Based on the old file's logic.
+        """
+        publications = []
+        try:
+            # Find publication containers
+            pub_containers = self.driver.find_elements(By.CSS_SELECTOR, "div.result-container")
+            
+            for container in pub_containers:
+                try:
+                    pub_data = {}
+                    
+                    # Extract publication title and URL
+                    title_elem = container.find_element(By.CSS_SELECTOR, "h3 a")
+                    pub_data['title'] = title_elem.text.strip()
+                    pub_data['link'] = title_elem.get_attribute('href')
+                    
+                    # Extract date
+                    try:
+                        date_elem = container.find_element(By.CSS_SELECTOR, "span.date")
+                        pub_data['published_date'] = date_elem.text.strip()
+                    except:
+                        pub_data['published_date'] = "N/A"
+                    
+                    # Extract abstract and category if available
+                    if pub_data['link']:
+                        abstract, category, authors = self._crawl_publication_detail(pub_data['link'])
+                        pub_data['abstract'] = abstract
+                        pub_data['authors'] = authors
+                        # Note: category removed to match crawler copy structure
+                    
+                    publications.append(pub_data)
+                    
+                except Exception as e:
+                    print(f"Error extracting publication from container: {e}")
+                    continue
+            
+        except Exception as e:
+            print(f"Error extracting publications from research output: {e}")
+        
+        return publications
+
+    def _extract_publications_from_main_page(self):
+        """
+        Extract publications from the author's main profile page.
+        Based on the old file's fallback logic.
+        """
+        publications = []
+        try:
+            # Find publication containers in the main page
+            pub_containers = self.driver.find_elements(By.CSS_SELECTOR, "div.result-container")
+            
+            for container in pub_containers:
+                try:
+                    pub_data = {}
+                    
+                    # Extract publication title and URL
+                    title_elem = container.find_element(By.CSS_SELECTOR, "h3 a")
+                    pub_data['title'] = title_elem.text.strip()
+                    pub_data['link'] = title_elem.get_attribute('href')
+                    
+                    # Extract date
+                    try:
+                        date_elem = container.find_element(By.CSS_SELECTOR, "span.date")
+                        pub_data['published_date'] = date_elem.text.strip()
+                    except:
+                        pub_data['published_date'] = "N/A"
+                    
+                    # Extract abstract and category if available
+                    if pub_data['link']:
+                        abstract, category, authors = self._crawl_publication_detail(pub_data['link'])
+                        pub_data['abstract'] = abstract
+                        pub_data['authors'] = authors
+                        # Note: category removed to match crawler copy structure
+                    
+                    publications.append(pub_data)
+                    
+                except Exception as e:
+                    print(f"Error extracting publication from container: {e}")
+                    continue
+            
+        except Exception as e:
+            print(f"Error extracting publications from main page: {e}")
+        
+        return publications
+
+    def _crawl_publication_detail(self, pub_url: str):
+        """
+        Crawl individual publication page to get abstract and category.
+        Enhanced with robust extraction methods from the copy crawler.
+        
+        Args:
+            pub_url: URL of the publication page
+            
+        Returns:
+            Tuple of (abstract, category, authors)
+        """
+        try:
+            # Navigate to publication page
+            self.driver.get(pub_url)
+            
+            # Handle cookie banner if it appears
+            self._handle_cookie_banner()
+            
+            # Try to expand hidden author lists
+            self._maybe_expand_authors(self.driver)
+            
+            # Extract abstract using robust method
+            abstract = self._extract_abstract_robust(self.driver)
+            
+            # Extract authors using robust method
+            authors = self._extract_authors_robust(self.driver)
+            
+            # Navigate to fingerprints page for categories
+            fingerprints_url = pub_url + "/fingerprints/"
+            self.driver.get(fingerprints_url)
+            
+            # Handle cookie banner on fingerprints page
+            self._handle_cookie_banner()
+            
+            # Extract categories/fingerprints
+            try:
+                category_elems = self.driver.find_elements(By.CSS_SELECTOR, "div.publication-fingerprint-thesauri > h3")
+                category = [elem.text.strip() for elem in category_elems if elem.text.strip()]
+            except:
+                category = []
+            
+            return abstract, category, authors
+            
+        except Exception as e:
+            print(f"Error crawling publication detail: {e}")
+            return "", [], []
 
     def _check_robots_txt_compliance(self):
         """Check and display robots.txt compliance information."""
@@ -206,8 +496,26 @@ class CoventryPublicationsCrawler:
                         href = link.get_attribute('href')
                         if href and href not in self.processed_urls:
                             # Extract data from listing page (faster than visiting each page)
-                            self._extract_publication_from_listing(link)
-                            self.processed_urls.add(href)
+                            publication = self._extract_publication_from_listing(link)
+                            
+                            # Process all publications (no type filtering)
+                            if publication:
+                                # Enhance with detailed data if needed (optional - can be disabled for speed)
+                                if self.should_crawl_publication_details:
+                                    try:
+                                        abstract, category, authors = self._crawl_publication_detail(href)
+                                        if abstract:
+                                            publication['abstract'] = abstract
+                                        if authors:
+                                            publication['authors'] = authors
+                                        # Note: category removed to match crawler copy structure
+                                    except Exception as e:
+                                        print(f"  ⚠ Could not enhance publication details: {e}")
+                                
+                                self.publications_data.append(publication)
+                                self.processed_urls.add(href)
+                                print(f"✓ Added publication: {publication['title'][:50]}...")
+                            
                             # Small polite delay between publications (but respect robots.txt)
                             if len(self.publications_data) % 10 == 0:  # Every 10 publications
                                 self._polite_delay("batch processing")
@@ -216,6 +524,10 @@ class CoventryPublicationsCrawler:
                         continue
                 
                 print(f"Total publications processed so far: {len(self.publications_data)}")
+                
+                # Show publication count summary
+                if self.publications_data:
+                    print(f"Publications found so far: {len(self.publications_data)}")
                 
                 # Show progress and time estimates
                 if total_pages > 1:
@@ -409,10 +721,16 @@ class CoventryPublicationsCrawler:
             print(f"Error during crawling: {e}")
 
     def _extract_publication_data(self, url: str):
-        """Extract data from a single publication page."""
+        """Extract data from a single publication page using robust methods."""
         try:
             self.driver.get(url)
             time.sleep(2)
+            
+            # Handle cookie banner if it appears
+            self._handle_cookie_banner()
+            
+            # Try to expand hidden author lists
+            self._maybe_expand_authors(self.driver)
             
             publication = {}
             
@@ -423,28 +741,20 @@ class CoventryPublicationsCrawler:
             except:
                 publication['title'] = "N/A"
             
-            # Extract authors
-            try:
-                authors_elements = self.driver.find_elements(By.CSS_SELECTOR, "a[href*='/en/persons/']")
-                publication['authors'] = [author.text.strip() for author in authors_elements if author.text.strip()]
-            except:
-                publication['authors'] = []
+            # Extract authors using robust method
+            publication['authors'] = self._extract_authors_robust(self.driver, publication.get('title', ''))
             
-            # Extract publication year
+            # Extract publication date - changed to 'published_date' to match crawler copy
             try:
-                year_element = self.driver.find_element(By.CSS_SELECTOR, "span.date")
-                publication['year'] = year_element.text.strip()
+                date_element = self.driver.find_element(By.CSS_SELECTOR, "span.date")
+                publication['published_date'] = date_element.text.strip()
             except:
-                publication['year'] = "N/A"
+                publication['published_date'] = "N/A"
             
-            # Extract abstract
-            try:
-                abstract_element = self.driver.find_element(By.CSS_SELECTOR, "div.abstract")
-                publication['abstract'] = abstract_element.text.strip()
-            except:
-                publication['abstract'] = "N/A"
+            # Extract abstract using robust method
+            publication['abstract'] = self._extract_abstract_robust(self.driver)
             
-            publication['url'] = url
+            publication['link'] = url  # Changed from 'url' to 'link'
             self.publications_data.append(publication)
             print(f"Extracted: {publication['title'][:50]}...")
             
@@ -461,7 +771,7 @@ class CoventryPublicationsCrawler:
             
             # Extract title from the link text
             publication['title'] = link_element.text.strip()
-            publication['url'] = link_element.get_attribute('href')
+            publication['link'] = link_element.get_attribute('href')  # Changed from 'url' to 'link'
             
             # Extract authors (text before the date)
             try:
@@ -501,45 +811,334 @@ class CoventryPublicationsCrawler:
                 print(f"Error extracting authors: {e}")
                 publication['authors'] = []
             
-            # Extract date
+            # Extract date - changed to 'published_date' to match crawler copy
             try:
                 date_element = publication_container.find_element(By.CSS_SELECTOR, "span.date")
-                publication['date'] = date_element.text.strip()
+                publication['published_date'] = date_element.text.strip()
             except:
-                publication['date'] = "N/A"
+                publication['published_date'] = "N/A"
             
-            # Extract journal
-            try:
-                journal_element = publication_container.find_element(By.CSS_SELECTOR, "span.journal")
-                publication['journal'] = journal_element.text.strip()
-            except:
-                publication['journal'] = "N/A"
+            # Remove extra fields to match crawler copy structure
+            # Only keep: title, link, authors, published_date, abstract
             
-            # Extract type
-            try:
-                type_element = publication_container.find_element(By.CSS_SELECTOR, "span.type_classification")
-                publication['type'] = type_element.text.strip()
-            except:
-                publication['type'] = "N/A"
-            
-            # Extract volume and pages if available
-            try:
-                volume_element = publication_container.find_element(By.CSS_SELECTOR, "span.volume")
-                publication['volume'] = volume_element.text.strip()
-            except:
-                publication['volume'] = "N/A"
-                
-            try:
-                pages_element = publication_container.find_element(By.CSS_SELECTOR, "span.pages")
-                publication['pages'] = pages_element.text.strip()
-            except:
-                publication['pages'] = "N/A"
-            
-            self.publications_data.append(publication)
-            print(f"Extracted: {publication['title'][:50]}...")
+            return publication
             
         except Exception as e:
             print(f"Error extracting publication data: {e}")
+
+    def _extract_abstract_robust(self, driver):
+        """
+        Extract abstract using multiple strategies like the copy crawler.
+        Returns the abstract text or empty string.
+        """
+        abstract_txt = None
+        
+        # Strategy 1: Try multiple CSS selectors for abstract
+        selectors = [
+            "section#abstract .textblock",
+            "section.abstract .textblock", 
+            "div.abstract .textblock",
+            "div#abstract",
+            "section#abstract",
+            "div.textblock",
+            "div.abstract",
+            "section.abstract"
+        ]
+        
+        for sel in selectors:
+            try:
+                elements = driver.find_elements(By.CSS_SELECTOR, sel)
+                for el in elements:
+                    txt = el.text.strip()
+                    if txt and len(txt) > 15:  # Ensure it's substantial content
+                        abstract_txt = txt
+                        break
+                if abstract_txt:
+                    break
+            except Exception:
+                continue
+        
+        # Strategy 2: Look for headers containing "abstract" and get following content
+        if not abstract_txt:
+            try:
+                headers = driver.find_elements(By.CSS_SELECTOR, "h2, h3, h4")
+                for header in headers:
+                    header_text = header.text.strip().lower()
+                    if "abstract" in header_text:
+                        try:
+                            # Get the next element after the header
+                            next_element = header.find_element(By.XPATH, "./following::*[self::div or self::p or self::section][1]")
+                            txt = next_element.text.strip()
+                            if txt and len(txt) > 15:
+                                abstract_txt = txt
+                                break
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+        
+        # Strategy 3: Look for content in publication-content div
+        if not abstract_txt:
+            try:
+                content_divs = driver.find_elements(By.CSS_SELECTOR, "div.content-content.publication-content > div")
+                for div in content_divs:
+                    txt = div.text.strip()
+                    if txt and len(txt) > 15 and not abstract_txt:
+                        abstract_txt = txt
+                        break
+            except Exception:
+                pass
+        
+        return abstract_txt or ""
+
+    def _extract_authors_robust(self, driver, title_hint=""):
+        """
+        Extract authors using multiple strategies like the copy crawler.
+        Returns a list of author names.
+        """
+        authors = []
+        
+        # Strategy 1: Direct DOM extraction from person links
+        person_selectors = [
+            ".relations.persons a[href*='/en/persons/'] span",
+            ".relations.persons a[href*='/en/persons/']",
+            "section#persons a[href*='/en/persons/'] span",
+            "section#persons a[href*='/en/persons/']",
+            "a[href*='/en/persons/'] span",
+            "a[href*='/en/persons/']"
+        ]
+        
+        for sel in person_selectors:
+            try:
+                elements = driver.find_elements(By.CSS_SELECTOR, sel)
+                for el in elements:
+                    author_text = el.text.strip()
+                    if author_text and author_text not in authors:
+                        authors.append(author_text)
+                if authors:
+                    break
+            except Exception:
+                continue
+        
+        # Strategy 2: Extract from subtitle/date line (like copy crawler)
+        if not authors:
+            authors = self._extract_authors_from_subtitle(driver, title_hint)
+        
+        # Strategy 3: Extract from meta tags
+        if not authors:
+            authors = self._extract_authors_from_meta(driver)
+        
+        # Strategy 4: Extract from JSON-LD structured data
+        if not authors:
+            authors = self._extract_authors_from_jsonld(driver)
+        
+        # Remove duplicates and clean up
+        return self._clean_author_list(authors)
+
+    def _extract_authors_from_subtitle(self, driver, title_hint=""):
+        """
+        Extract authors from the subtitle line containing authors + date.
+        Based on the copy crawler's _authors_from_subtitle_simple method.
+        """
+        try:
+            # Find date element
+            date_element = driver.find_element(By.CSS_SELECTOR, "span.date")
+            
+            # Get ancestor with class 'subtitle' or parent
+            try:
+                subtitle = date_element.find_element(By.XPATH, "ancestor::*[contains(@class,'subtitle')][1]")
+            except Exception:
+                try:
+                    subtitle = date_element.find_element(By.XPATH, "..")
+                except Exception:
+                    subtitle = None
+            
+            if subtitle:
+                line = subtitle.text.strip()
+                if title_hint and title_hint in line:
+                    line = line.replace(title_hint, "")
+                
+                # Find first digit (date starts)
+                import re
+                first_digit = re.search(r'\d', line)
+                if first_digit:
+                    pre_date = line[:first_digit.start()].strip(" -—–·•,;|")
+                    pre_date = pre_date.replace(" & ", ", ").replace(" and ", ", ")
+                    
+                    # Extract 'Surname, Initials' pairs
+                    name_pattern = re.compile(
+                        r'[A-Z][A-Za-z\'\-]+,\s*(?:[A-Z](?:\.)?)(?:\s*[A-Z](?:\.)?)*',
+                        flags=re.UNICODE
+                    )
+                    pairs = name_pattern.findall(pre_date)
+                    return [pair.strip() for pair in pairs if pair.strip()]
+            
+        except Exception as e:
+            print(f"Error extracting authors from subtitle: {e}")
+        
+        return []
+
+    def _extract_authors_from_meta(self, driver):
+        """
+        Extract authors from meta tags.
+        """
+        authors = []
+        meta_names = ["citation_author", "dc.contributor", "dc.contributor.author", "author"]
+        
+        for meta_name in meta_names:
+            try:
+                elements = driver.find_elements(By.CSS_SELECTOR, f'meta[name="{meta_name}"], meta[property="{meta_name}"]')
+                for el in elements:
+                    content = el.get_attribute("content")
+                    if content and content.strip():
+                        authors.append(content.strip())
+            except Exception:
+                continue
+        
+        return authors
+
+    def _extract_authors_from_jsonld(self, driver):
+        """
+        Extract authors from JSON-LD structured data.
+        """
+        authors = []
+        try:
+            jsonld_scripts = driver.find_elements(By.CSS_SELECTOR, 'script[type="application/ld+json"]')
+            
+            for script in jsonld_scripts:
+                try:
+                    script_text = script.get_attribute("textContent")
+                    if not script_text:
+                        continue
+                    
+                    import json
+                    data = json.loads(script_text)
+                    
+                    # Handle both single objects and arrays
+                    objects = data if isinstance(data, list) else [data]
+                    
+                    for obj in objects:
+                        author = obj.get("author")
+                        if not author:
+                            continue
+                        
+                        if isinstance(author, list):
+                            for auth in author:
+                                name = auth.get("name") if isinstance(auth, dict) else str(auth)
+                                if name:
+                                    authors.append(name)
+                        elif isinstance(author, dict):
+                            name = author.get("name")
+                            if name:
+                                authors.append(name)
+                        elif isinstance(author, str):
+                            authors.append(author)
+                            
+                except Exception as e:
+                    print(f"Error parsing JSON-LD: {e}")
+                    continue
+                    
+        except Exception as e:
+            print(f"Error extracting authors from JSON-LD: {e}")
+        
+        return authors
+
+    def _clean_author_list(self, authors):
+        """
+        Clean and deduplicate author list.
+        """
+        if not authors:
+            return []
+        
+        cleaned = []
+        seen = set()
+        
+        for author in authors:
+            author_clean = author.strip()
+            if author_clean and author_clean not in seen:
+                cleaned.append(author_clean)
+                seen.add(author_clean)
+        
+        return cleaned
+
+    def _maybe_expand_authors(self, driver):
+        """
+        Try to expand hidden author lists by clicking show/more buttons.
+        Based on the copy crawler's _maybe_expand_authors method.
+        """
+        try:
+            # Look for buttons containing "show" or "more" text
+            buttons = driver.find_elements(
+                By.XPATH,
+                "//button[contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'show') or "
+                "contains(translate(., 'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'),'more')]"
+            )
+            
+            for button in buttons[:2]:  # Limit to first 2 buttons
+                try:
+                    # Scroll to button and click
+                    driver.execute_script("arguments[0].scrollIntoView({block:'center'});", button)
+                    time.sleep(0.15)
+                    button.click()
+                    time.sleep(0.25)
+                except Exception:
+                    continue
+                    
+        except Exception as e:
+            print(f"Error expanding authors: {e}")
+
+    def _extract_author_metadata(self, driver):
+        """
+        Extract additional metadata from author profile page.
+        Returns a dictionary with various metadata fields.
+        """
+        metadata = {}
+        
+        try:
+            # Extract email if available
+            try:
+                email_elements = driver.find_elements(By.CSS_SELECTOR, "a[href^='mailto:']")
+                if email_elements:
+                    metadata['email'] = email_elements[0].get_attribute('href').replace('mailto:', '')
+            except:
+                pass
+            
+            # Extract phone if available
+            try:
+                phone_elements = driver.find_elements(By.CSS_SELECTOR, "a[href^='tel:']")
+                if phone_elements:
+                    metadata['phone'] = phone_elements[0].get_attribute('href').replace('tel:', '')
+            except:
+                pass
+            
+            # Extract research interests
+            try:
+                interests_elements = driver.find_elements(By.CSS_SELECTOR, "div.research-interests, div.interests, section.research-interests")
+                if interests_elements:
+                    metadata['research_interests'] = interests_elements[0].text.strip()
+            except:
+                pass
+            
+            # Extract department/organization
+            try:
+                org_elements = driver.find_elements(By.CSS_SELECTOR, "div.organisation, span.organisation, a[href*='/en/organisations/']")
+                if org_elements:
+                    metadata['department'] = org_elements[0].text.strip()
+            except:
+                pass
+            
+            # Extract position/title
+            try:
+                position_elements = driver.find_elements(By.CSS_SELECTOR, "div.position, span.position, h2.position")
+                if position_elements:
+                    metadata['position'] = position_elements[0].text.strip()
+            except:
+                pass
+            
+        except Exception as e:
+            print(f"Error extracting author metadata: {e}")
+        
+        return metadata
 
     def save_data(self, output_dir: str = "data"):
         """Save crawled data to JSON files."""
@@ -553,6 +1152,14 @@ class CoventryPublicationsCrawler:
             
             print(f"Saved {len(self.publications_data)} publications to {publications_file}")
             
+            # Save authors data if available
+            if self.authors_data:
+                authors_file = os.path.join(output_dir, "authors.json")
+                with open(authors_file, 'w', encoding='utf-8') as f:
+                    json.dump(self.authors_data, f, indent=2, ensure_ascii=False)
+                
+                print(f"Saved {len(self.authors_data)} authors to {authors_file}")
+
         except Exception as e:
             print(f"Error saving data: {e}")
 
@@ -561,15 +1168,57 @@ class CoventryPublicationsCrawler:
         if self.driver:
             self.driver.quit()
 
-def run_crawler(headless: bool = True, max_pages: int = None, output_dir: str = "data"):
+    def _is_session_valid(self):
+        """Check if the WebDriver session is still valid."""
+        try:
+            # Try to get the current URL - this will fail if session is invalid
+            self.driver.current_url
+            return True
+        except Exception:
+            return False
+
+    def _recreate_driver_if_needed(self):
+        """Recreate the WebDriver if the session is invalid."""
+        if not self._is_session_valid():
+            print("WebDriver session invalid, recreating...")
+            try:
+                if self.driver:
+                    self.driver.quit()
+            except:
+                pass
+            self._setup_driver(True)  # Always headless for recreation
+            return True
+        return False
+
+def run_crawler(headless: bool = True, max_pages: int = None, output_dir: str = "data", 
+                allowed_types: list = None, crawl_details: bool = False):
     """Run the crawler with the specified parameters."""
     crawler = None
     try:
         print("Initializing crawler...")
         crawler = CoventryPublicationsCrawler(headless=headless)
         
+        # Configure publication type filtering
+        if allowed_types:
+            crawler.allowed_publication_types = allowed_types
+            print(f"✓ Publication types filtered to: {', '.join(crawler.allowed_publication_types)}")
+        else:
+            print(f"✓ Processing all publication types (no filtering)")
+        
+        # Configure detailed crawling
+        crawler.should_crawl_publication_details = crawl_details
+        if crawl_details:
+            print("✓ Detailed publication crawling enabled (slower but more complete)")
+        else:
+            print("✓ Fast listing-only crawling enabled (faster but basic data)")
+        
         print("Starting to crawl publications...")
         crawler.crawl_publications(max_pages=max_pages)
+        
+        # Crawl author profiles if enabled
+        if crawler.should_crawl_author_profiles:
+            print("\nStarting author profile crawling...")
+            crawler.crawl_author_profiles()
         
         print("Saving crawled data...")
         crawler.save_data(output_dir)
@@ -583,10 +1232,17 @@ def run_crawler(headless: bool = True, max_pages: int = None, output_dir: str = 
             print("CRAWLING SUMMARY")
             print("="*60)
             print(f"✓ Total publications extracted: {len(crawler.publications_data)}")
+            print(f"✓ All publication types processed (no filtering)")
+            print(f"✓ Detailed crawling: {'Enabled' if crawl_details else 'Disabled'}")
             print(f"✓ Total pages crawled: {crawler.publications_data[-1].get('page', 'unknown') if crawler.publications_data else 'unknown'}")
             print(f"✓ Robots.txt compliance: 100% (Crawl-Delay: {crawler.min_delay}s respected)")
             print(f"✓ Estimated time taken: {total_time_minutes:.1f} minutes")
             print(f"✓ End time: {time.strftime('%H:%M:%S')}")
+            
+            # Show final summary
+            if crawler.publications_data:
+                print(f"\nFinal publication count: {len(crawler.publications_data)}")
+            
             print("="*60)
         
     except Exception as e:
