@@ -29,6 +29,9 @@ class PublicationsApp {
   }
 
   bindEvents() {
+    // Tab navigation
+    this.bindTabNavigation();
+
     // Intelligent search functionality
     document
       .getElementById("intelligent-search-btn")
@@ -111,17 +114,55 @@ class PublicationsApp {
       });
     });
 
-    // Set initial active states
-    document
-      .querySelector('[data-sort="published_date"][data-order="desc"]')
-      .classList.remove("btn-outline-primary");
-    document
-      .querySelector('[data-sort="published_date"][data-order="desc"]')
-      .classList.add("btn-primary");
-    document
-      .querySelector('[data-size="10"]')
-      .classList.remove("btn-outline-secondary");
-    document.querySelector('[data-size="10"]').classList.add("btn-secondary");
+    // Classification functionality
+    this.bindClassificationEvents();
+  }
+
+  bindTabNavigation() {
+    const navLinks = document.querySelectorAll(".nav-link[data-tab]");
+    const tabContents = document.querySelectorAll(".tab-content");
+
+    navLinks.forEach((link) => {
+      link.addEventListener("click", (e) => {
+        e.preventDefault();
+
+        // Remove active class from all nav links
+        navLinks.forEach((l) => l.classList.remove("active"));
+
+        // Add active class to clicked link
+        link.classList.add("active");
+
+        // Hide all tab contents
+        tabContents.forEach((tab) => tab.classList.add("d-none"));
+
+        // Show selected tab content
+        const targetTab = link.getAttribute("data-tab");
+        document.getElementById(`${targetTab}-tab`).classList.remove("d-none");
+
+        // If switching to classification tab, check model status
+        if (targetTab === "classification") {
+          this.checkModelStatus();
+        }
+      });
+    });
+  }
+
+  bindClassificationEvents() {
+    // Train model button
+    document.getElementById("train-model-btn").addEventListener("click", () => {
+      this.trainModel();
+    });
+
+    // Classify document button
+    document.getElementById("classify-btn").addEventListener("click", () => {
+      this.classifyDocument();
+    });
+
+    // Document text input
+    document.getElementById("document-text").addEventListener("input", (e) => {
+      const hasText = e.target.value.trim().length > 0;
+      document.getElementById("classify-btn").disabled = !hasText;
+    });
   }
 
   async performIntelligentSearch() {
@@ -534,6 +575,238 @@ class PublicationsApp {
     if (params.has("size")) this.pageSize = parseInt(params.get("size"));
     if (params.has("sort")) this.currentSort = params.get("sort");
     if (params.has("order")) this.currentOrder = params.get("order");
+  }
+
+  // Classification Methods
+  async checkModelStatus() {
+    try {
+      const response = await axios.get("/classify/status");
+      this.updateModelStatus(response.data);
+    } catch (error) {
+      console.error("Error checking model status:", error);
+      this.updateModelStatus({
+        status: "error",
+        message: "Failed to check model status",
+      });
+    }
+  }
+
+  updateModelStatus(statusData) {
+    const statusContainer = document.getElementById("model-status");
+
+    if (statusData.status === "trained") {
+      statusContainer.innerHTML = `
+        <div class="alert alert-success">
+          <i class="fas fa-check-circle me-2"></i>
+          <strong>Model Status:</strong> ${statusData.message}
+          <hr>
+          <div class="row">
+            <div class="col-md-4">
+              <strong>Categories:</strong><br>
+              <span class="badge bg-primary me-1">${statusData.model_info.categories.join(
+                '</span><span class="badge bg-primary me-1">'
+              )}</span>
+            </div>
+            <div class="col-md-4">
+              <strong>Total Documents:</strong><br>
+              ${statusData.model_info.total_documents}
+            </div>
+            <div class="col-md-4">
+              <strong>NLTK Enabled:</strong><br>
+              ${statusData.model_info.use_nltk ? "Yes" : "No"}
+            </div>
+          </div>
+        </div>
+      `;
+
+      // Enable classify button
+      document.getElementById("classify-btn").disabled = false;
+    } else if (statusData.status === "not_trained") {
+      statusContainer.innerHTML = `
+        <div class="alert alert-warning">
+          <i class="fas fa-exclamation-triangle me-2"></i>
+          <strong>Model Status:</strong> ${statusData.message}
+        </div>
+      `;
+
+      // Disable classify button
+      document.getElementById("classify-btn").disabled = true;
+    } else {
+      statusContainer.innerHTML = `
+        <div class="alert alert-danger">
+          <i class="fas fa-exclamation-circle me-2"></i>
+          <strong>Error:</strong> ${statusData.message}
+        </div>
+      `;
+    }
+  }
+
+  async trainModel() {
+    const trainBtn = document.getElementById("train-model-btn");
+    const trainingStatus = document.getElementById("training-status");
+    const trainingResults = document.getElementById("training-results");
+
+    // Use default training parameters
+    const params = {
+      use_nltk: true,
+      remove_stopwords: true,
+      use_stemming: false,
+      use_lemmatization: true,
+      test_size: 0.2,
+      random_state: 42,
+    };
+
+    try {
+      // Show training status
+      trainBtn.disabled = true;
+      trainingStatus.classList.remove("d-none");
+      trainingResults.classList.add("d-none");
+
+      // Make API call
+      const response = await axios.post("/classify/train", null, { params });
+
+      // Show results
+      this.showTrainingResults(response.data);
+
+      // Update model status
+      this.checkModelStatus();
+    } catch (error) {
+      console.error("Training error:", error);
+      this.showTrainingError(error.response?.data?.detail || "Training failed");
+    } finally {
+      // Reset UI
+      trainBtn.disabled = false;
+      trainingStatus.classList.add("d-none");
+    }
+  }
+
+  showTrainingResults(data) {
+    const trainingResults = document.getElementById("training-results");
+
+    // Update result fields
+    document.getElementById("training-accuracy").textContent =
+      (data.accuracy * 100).toFixed(2) + "%";
+    document.getElementById("training-categories").textContent =
+      data.model_info.categories.join(", ");
+    document.getElementById("training-documents").textContent =
+      data.model_info.total_documents;
+
+    // Show results
+    trainingResults.classList.remove("d-none");
+  }
+
+  showTrainingError(message) {
+    const trainingResults = document.getElementById("training-results");
+    trainingResults.innerHTML = `
+      <div class="alert alert-danger">
+        <h6 class="alert-heading">Training Failed!</h6>
+        <p class="mb-0"><strong>Error:</strong> ${message}</p>
+      </div>
+    `;
+    trainingResults.classList.remove("d-none");
+  }
+
+  async classifyDocument() {
+    const text = document.getElementById("document-text").value.trim();
+    const includePreprocessing = document.getElementById(
+      "include-preprocessing"
+    ).checked;
+
+    if (!text) {
+      alert("Please enter some text to classify");
+      return;
+    }
+
+    try {
+      const params = {
+        text: text,
+        include_preprocessing: includePreprocessing,
+      };
+
+      const response = await axios.post("/classify/document", null, { params });
+      this.showClassificationResults(response.data);
+    } catch (error) {
+      console.error("Classification error:", error);
+      this.showClassificationError(
+        error.response?.data?.detail || "Classification failed"
+      );
+    }
+  }
+
+  showClassificationResults(data) {
+    const resultsContainer = document.getElementById("classification-results");
+
+    // Update prediction
+    document.getElementById("prediction-badge").textContent = data.prediction;
+    document.getElementById(
+      "prediction-badge"
+    ).className = `badge bg-${this.getCategoryColor(data.prediction)}`;
+
+    // Update confidence
+    document.getElementById("confidence-score").textContent =
+      (data.confidence * 100).toFixed(2) + "%";
+
+    // Update probabilities
+    const probabilitiesList = document.getElementById("probabilities-list");
+    probabilitiesList.innerHTML = "";
+
+    Object.entries(data.probabilities).forEach(([category, probability]) => {
+      const percentage = (probability * 100).toFixed(1);
+      const colorClass = this.getCategoryColor(category);
+
+      probabilitiesList.innerHTML += `
+        <div class="mb-2">
+          <div class="d-flex justify-content-between mb-1">
+            <span>${category}</span>
+            <span>${percentage}%</span>
+          </div>
+          <div class="progress">
+            <div class="progress-bar bg-${colorClass}" role="progressbar" 
+                 style="width: ${percentage}%" 
+                 aria-valuenow="${percentage}" 
+                 aria-valuemin="0" 
+                 aria-valuemax="100">
+            </div>
+          </div>
+        </div>
+      `;
+    });
+
+    // Update preprocessed text if available
+    if (data.preprocessed_text) {
+      document.getElementById("preprocessed-text").textContent =
+        data.preprocessed_text;
+      document
+        .getElementById("preprocessed-text-container")
+        .classList.remove("d-none");
+    } else {
+      document
+        .getElementById("preprocessed-text-container")
+        .classList.add("d-none");
+    }
+
+    // Show results
+    resultsContainer.classList.remove("d-none");
+  }
+
+  showClassificationError(message) {
+    const resultsContainer = document.getElementById("classification-results");
+    resultsContainer.innerHTML = `
+      <div class="alert alert-danger">
+        <h6 class="alert-heading">Classification Failed!</h6>
+        <p class="mb-0"><strong>Error:</strong> ${message}</p>
+      </div>
+    `;
+    resultsContainer.classList.remove("d-none");
+  }
+
+  getCategoryColor(category) {
+    const colors = {
+      Politics: "danger",
+      Business: "success",
+      Health: "primary",
+    };
+    return colors[category] || "secondary";
   }
 }
 

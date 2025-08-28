@@ -74,7 +74,7 @@ class SearchResponse:
 
     def to_dict(self):
         return {
-            "results": results,
+            "results": self.results,
             "search_stats": self.search_stats
         }
 

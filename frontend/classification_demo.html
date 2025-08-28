@@ -1,0 +1,507 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Document Classification Demo</title>
+
+    <!-- Bootstrap CSS -->
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    />
+    <!-- Font Awesome for icons -->
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+    />
+
+    <style>
+      .demo-section {
+        margin-bottom: 2rem;
+        padding: 1.5rem;
+        border-radius: 8px;
+        background: #f8f9fa;
+      }
+
+      .sample-text {
+        background: white;
+        border: 1px solid #dee2e6;
+        border-radius: 4px;
+        padding: 0.75rem;
+        margin: 0.5rem 0;
+        cursor: pointer;
+        transition: all 0.2s ease;
+      }
+
+      .sample-text:hover {
+        background: #e9ecef;
+        border-color: #adb5bd;
+      }
+
+      .category-badge {
+        font-size: 0.875rem;
+        padding: 0.375rem 0.75rem;
+      }
+
+      .progress {
+        height: 1.5rem;
+      }
+
+      .progress-bar {
+        font-size: 0.8rem;
+        line-height: 1.5rem;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container mt-4">
+      <h1 class="text-center mb-4">
+        <i class="fas fa-tags text-primary me-2"></i>
+        Document Classification Demo
+      </h1>
+
+      <div class="row">
+        <!-- Model Training -->
+        <div class="col-md-6">
+          <div class="demo-section">
+            <h3>
+              <i class="fas fa-cogs text-success me-2"></i>Step 1: Train Model
+            </h3>
+            <p class="text-muted">
+              Click the button below to train the classification model with
+              default settings.
+            </p>
+
+            <button class="btn btn-success w-100" id="train-btn">
+              <i class="fas fa-play me-1"></i>Train Model
+            </button>
+
+            <div id="training-status" class="mt-3 d-none">
+              <div class="alert alert-info">
+                <div class="d-flex align-items-center">
+                  <div class="spinner-border spinner-border-sm me-2"></div>
+                  <span>Training model...</span>
+                </div>
+              </div>
+            </div>
+
+            <div id="training-results" class="mt-3 d-none">
+              <div class="alert alert-success">
+                <h6 class="alert-heading">Training Complete!</h6>
+                <p class="mb-1">
+                  <strong>Accuracy:</strong> <span id="accuracy">-</span>
+                </p>
+                <p class="mb-0">
+                  <strong>Categories:</strong> <span id="categories">-</span>
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Document Classification -->
+        <div class="col-md-6">
+          <div class="demo-section">
+            <h3>
+              <i class="fas fa-tags text-warning me-2"></i>Step 2: Classify
+              Documents
+            </h3>
+            <p class="text-muted">
+              Enter text or use sample documents to test the classifier.
+            </p>
+
+            <div class="mb-3">
+              <label for="document-input" class="form-label"
+                >Document Text</label
+              >
+              <textarea
+                class="form-control"
+                id="document-input"
+                rows="4"
+                placeholder="Enter text to classify..."
+              ></textarea>
+            </div>
+
+            <div class="form-check mb-3">
+              <input
+                class="form-check-input"
+                type="checkbox"
+                id="include-preprocessing"
+              />
+              <label class="form-check-label" for="include-preprocessing">
+                Include preprocessed text
+              </label>
+            </div>
+
+            <button class="btn btn-warning w-100" id="classify-btn" disabled>
+              <i class="fas fa-tags me-1"></i>Classify Document
+            </button>
+
+            <div id="classification-results" class="mt-3 d-none">
+              <div class="card">
+                <div class="card-header">
+                  <h6 class="mb-0">Classification Results</h6>
+                </div>
+                <div class="card-body">
+                  <div class="mb-3">
+                    <strong>Prediction:</strong>
+                    <span class="badge category-badge" id="prediction">-</span>
+                  </div>
+                  <div class="mb-3">
+                    <strong>Confidence:</strong>
+                    <span id="confidence">-</span>
+                  </div>
+                  <div class="mb-3">
+                    <strong>Probabilities:</strong>
+                    <div id="probabilities" class="mt-2"></div>
+                  </div>
+                  <div id="preprocessed-container" class="d-none">
+                    <strong>Preprocessed Text:</strong>
+                    <div class="mt-2 p-2 bg-light rounded">
+                      <small id="preprocessed-text">-</small>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sample Documents -->
+      <div class="demo-section">
+        <h3><i class="fas fa-file-text text-info me-2"></i>Sample Documents</h3>
+        <p class="text-muted">
+          Click on any sample document to test the classifier.
+        </p>
+
+        <div class="row">
+          <div class="col-md-4">
+            <h6 class="text-danger">Politics</h6>
+            <div
+              class="sample-text"
+              data-text="The government announced new policies to address climate change and environmental protection. The new regulations will require businesses to reduce their carbon emissions by 30% over the next five years."
+            >
+              <strong>Climate Policy</strong><br />
+              <small class="text-muted"
+                >Government announces new climate regulations...</small
+              >
+            </div>
+            <div
+              class="sample-text"
+              data-text="The opposition party criticized the government's handling of the economic crisis, calling for immediate action to support struggling families and small businesses."
+            >
+              <strong>Economic Criticism</strong><br />
+              <small class="text-muted"
+                >Opposition criticizes government response...</small
+              >
+            </div>
+          </div>
+
+          <div class="col-md-4">
+            <h6 class="text-success">Business</h6>
+            <div
+              class="sample-text"
+              data-text="The company reported record quarterly profits due to strong consumer demand and successful expansion into new markets. Revenue increased by 25% compared to the previous quarter."
+            >
+              <strong>Record Profits</strong><br />
+              <small class="text-muted"
+                >Company reports strong quarterly results...</small
+              >
+            </div>
+            <div
+              class="sample-text"
+              data-text="Stock markets reached new highs as investors responded positively to earnings reports and optimistic economic forecasts from major financial institutions."
+            >
+              <strong>Market Rally</strong><br />
+              <small class="text-muted"
+                >Stock markets hit new record levels...</small
+              >
+            </div>
+          </div>
+
+          <div class="col-md-4">
+            <h6 class="text-primary">Health</h6>
+            <div
+              class="sample-text"
+              data-text="Medical researchers have discovered a promising new treatment for autoimmune diseases that shows significant improvement in patient outcomes with minimal side effects."
+            >
+              <strong>Medical Breakthrough</strong><br />
+              <small class="text-muted"
+                >New treatment for autoimmune diseases...</small
+              >
+            </div>
+            <div
+              class="sample-text"
+              data-text="Healthcare providers are adopting telemedicine technologies to improve patient access and reduce healthcare costs while maintaining quality of care."
+            >
+              <strong>Telemedicine Adoption</strong><br />
+              <small class="text-muted"
+                >Healthcare providers embrace new technology...</small
+              >
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- API Status -->
+      <div class="demo-section">
+        <h3>
+          <i class="fas fa-info-circle text-secondary me-2"></i>API Status
+        </h3>
+        <div id="api-status">
+          <div class="alert alert-warning">
+            <i class="fas fa-exclamation-triangle me-2"></i>
+            Checking API connection...
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bootstrap JS -->
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+    <!-- Axios for HTTP requests -->
+    <script src="https://cdn.jsdelivr.net/npm/axios@1.6.2/dist/axios.min.js"></script>
+
+    <script>
+      class ClassificationDemo {
+        constructor() {
+          this.apiBaseUrl = "http://localhost:8000";
+          this.init();
+        }
+
+        init() {
+          this.bindEvents();
+          this.checkAPIStatus();
+        }
+
+        bindEvents() {
+          // Train button
+          document.getElementById("train-btn").addEventListener("click", () => {
+            this.trainModel();
+          });
+
+          // Classify button
+          document
+            .getElementById("classify-btn")
+            .addEventListener("click", () => {
+              this.classifyDocument();
+            });
+
+          // Document input
+          document
+            .getElementById("document-input")
+            .addEventListener("input", (e) => {
+              document.getElementById("classify-btn").disabled =
+                !e.target.value.trim();
+            });
+
+          // Sample documents
+          document.querySelectorAll(".sample-text").forEach((el) => {
+            el.addEventListener("click", () => {
+              const text = el.getAttribute("data-text");
+              document.getElementById("document-input").value = text;
+              document.getElementById("classify-btn").disabled = false;
+            });
+          });
+        }
+
+        async checkAPIStatus() {
+          try {
+            const response = await axios.get(`${this.apiBaseUrl}/health`);
+            this.updateAPIStatus("success", "API is running and healthy");
+          } catch (error) {
+            this.updateAPIStatus(
+              "danger",
+              "Cannot connect to API. Make sure the backend is running on localhost:8000"
+            );
+          }
+        }
+
+        updateAPIStatus(type, message) {
+          const statusContainer = document.getElementById("api-status");
+          statusContainer.innerHTML = `
+                    <div class="alert alert-${type}">
+                        <i class="fas fa-${
+                          type === "success"
+                            ? "check-circle"
+                            : "exclamation-circle"
+                        } me-2"></i>
+                        ${message}
+                    </div>
+                `;
+        }
+
+        async trainModel() {
+          const trainBtn = document.getElementById("train-btn");
+          const trainingStatus = document.getElementById("training-status");
+          const trainingResults = document.getElementById("training-results");
+
+          // Use default training parameters
+          const params = {
+            use_nltk: true,
+            remove_stopwords: true,
+            use_stemming: false,
+            use_lemmatization: true,
+            test_size: 0.2,
+            random_state: 42,
+          };
+
+          try {
+            trainBtn.disabled = true;
+            trainingStatus.classList.remove("d-none");
+            trainingResults.classList.add("d-none");
+
+            const response = await axios.post(
+              `${this.apiBaseUrl}/classify/train`,
+              null,
+              { params }
+            );
+            this.showTrainingResults(response.data);
+          } catch (error) {
+            console.error("Training error:", error);
+            this.showTrainingError(
+              error.response?.data?.detail || "Training failed"
+            );
+          } finally {
+            trainBtn.disabled = false;
+            trainingStatus.classList.add("d-none");
+          }
+        }
+
+        showTrainingResults(data) {
+          document.getElementById("accuracy").textContent =
+            (data.accuracy * 100).toFixed(2) + "%";
+          document.getElementById("categories").textContent =
+            data.model_info.categories.join(", ");
+          document
+            .getElementById("training-results")
+            .classList.remove("d-none");
+
+          // Enable classify button
+          document.getElementById("classify-btn").disabled = false;
+        }
+
+        showTrainingError(message) {
+          document.getElementById("training-results").innerHTML = `
+                    <div class="alert alert-danger">
+                        <h6 class="alert-heading">Training Failed!</h6>
+                        <p class="mb-0"><strong>Error:</strong> ${message}</p>
+                    </div>
+                `;
+          document
+            .getElementById("training-results")
+            .classList.remove("d-none");
+        }
+
+        async classifyDocument() {
+          const text = document.getElementById("document-input").value.trim();
+          const includePreprocessing = document.getElementById(
+            "include-preprocessing"
+          ).checked;
+
+          if (!text) return;
+
+          try {
+            const params = {
+              text: text,
+              include_preprocessing: includePreprocessing,
+            };
+
+            const response = await axios.post(
+              `${this.apiBaseUrl}/classify/document`,
+              null,
+              { params }
+            );
+            this.showClassificationResults(response.data);
+          } catch (error) {
+            console.error("Classification error:", error);
+            this.showClassificationError(
+              error.response?.data?.detail || "Classification failed"
+            );
+          }
+        }
+
+        showClassificationResults(data) {
+          // Update prediction
+          const predictionEl = document.getElementById("prediction");
+          predictionEl.textContent = data.prediction;
+          predictionEl.className = `badge category-badge bg-${this.getCategoryColor(
+            data.prediction
+          )}`;
+
+          // Update confidence
+          document.getElementById("confidence").textContent =
+            (data.confidence * 100).toFixed(2) + "%";
+
+          // Update probabilities
+          const probabilitiesEl = document.getElementById("probabilities");
+          probabilitiesEl.innerHTML = "";
+
+          Object.entries(data.probabilities).forEach(
+            ([category, probability]) => {
+              const percentage = (probability * 100).toFixed(1);
+              const colorClass = this.getCategoryColor(category);
+
+              probabilitiesEl.innerHTML += `
+                        <div class="mb-2">
+                            <div class="d-flex justify-content-between mb-1">
+                                <span>${category}</span>
+                                <span>${percentage}%</span>
+                            </div>
+                            <div class="progress">
+                                <div class="progress-bar bg-${colorClass}" style="width: ${percentage}%"></div>
+                            </div>
+                        </div>
+                    `;
+            }
+          );
+
+          // Update preprocessed text
+          if (data.preprocessed_text) {
+            document.getElementById("preprocessed-text").textContent =
+              data.preprocessed_text;
+            document
+              .getElementById("preprocessed-container")
+              .classList.remove("d-none");
+          } else {
+            document
+              .getElementById("preprocessed-container")
+              .classList.add("d-none");
+          }
+
+          document
+            .getElementById("classification-results")
+            .classList.remove("d-none");
+        }
+
+        showClassificationError(message) {
+          document.getElementById("classification-results").innerHTML = `
+                    <div class="alert alert-danger">
+                        <h6 class="alert-heading">Classification Failed!</h6>
+                        <p class="mb-0"><strong>Error:</strong> ${message}</p>
+                    </div>
+                `;
+          document
+            .getElementById("classification-results")
+            .classList.remove("d-none");
+        }
+
+        getCategoryColor(category) {
+          const colors = {
+            Politics: "danger",
+            Business: "success",
+            Health: "primary",
+          };
+          return colors[category] || "secondary";
+        }
+      }
+
+      // Initialize when DOM is loaded
+      document.addEventListener("DOMContentLoaded", () => {
+        new ClassificationDemo();
+      });
+    </script>
+  </body>
+</html>
