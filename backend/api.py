@@ -4,10 +4,11 @@ from typing import List, Optional
 import json
 import os
 from pathlib import Path
+from search_engine import SimpleSearchEngine
 
 app = FastAPI(
     title="Publications API",
-    description="A paginated API for listing academic publications",
+    description="A paginated API for listing academic publications with intelligent search",
     version="1.0.0"
 )
 
@@ -55,12 +56,30 @@ class PublicationResponse:
             "pagination": self.pagination
         }
 
-# Global variable to store publications
+class SearchResponse:
+    def __init__(self, results: List[dict], query: str, total_results: int):
+        self.results = results
+        self.query = query
+        self.total_results = total_results
+        self.search_stats = {
+            "query": query,
+            "total_results": total_results,
+            "results_returned": len(results)
+        }
+
+    def to_dict(self):
+        return {
+            "results": self.results,
+            "search_stats": self.search_stats
+        }
+
+# Global variables
 publications_data = []
+search_engine = SimpleSearchEngine()
 
 def load_publications():
     """Load publications from JSON file"""
-    global publications_data
+    global publications_data, search_engine
     try:
         # Get the path to the publications.json file
         current_dir = Path(__file__).parent
@@ -72,7 +91,15 @@ def load_publications():
         with open(data_file, 'r', encoding='utf-8') as f:
             raw_data = json.load(f)
             publications_data = [Publication(pub) for pub in raw_data]
+        
         print(f"Loaded {len(publications_data)} publications")
+        
+        # Initialize search engine with publications
+        print("Building search index...")
+        search_engine.add_publications(publications_data)
+        stats = search_engine.get_search_stats()
+        print(f"Search index built: {stats['vocabulary_size']} unique words")
+        
     except Exception as e:
         print(f"Error loading publications: {e}")
         publications_data = []
@@ -86,11 +113,13 @@ async def startup_event():
 async def root():
     """Root endpoint"""
     return {
-        "message": "Publications API",
+        "message": "Publications API with Intelligent Search",
         "version": "1.0.0",
         "endpoints": {
             "publications": "/publications",
-            "health": "/health"
+            "search": "/search",
+            "health": "/health",
+            "search_stats": "/search/stats"
         }
     }
 
@@ -100,6 +129,7 @@ async def health_check():
     return {
         "status": "healthy",
         "publications_loaded": len(publications_data),
+        "search_index_built": search_engine.get_search_stats()["index_built"],
         "timestamp": "2025-01-27T00:00:00Z"
     }
 
@@ -167,6 +197,57 @@ async def get_publications(
     )
     
     return response.to_dict()
+
+@app.get("/search")
+async def search_publications(
+    q: str = Query(..., description="Search query"),
+    top_k: int = Query(50, ge=1, le=100, description="Maximum number of results to return"),
+    min_similarity: float = Query(0.01, ge=0.0, le=1.0, description="Minimum similarity threshold")
+):
+    """
+    Intelligent search for publications using TF-IDF and cosine similarity
+    """
+    if not search_engine.get_search_stats()["index_built"]:
+        raise HTTPException(status_code=500, detail="Search index not built")
+    
+    if not q.strip():
+        raise HTTPException(status_code=400, detail="Search query cannot be empty")
+    
+    try:
+        # Perform search
+        results = search_engine.search(q, top_k=top_k, min_similarity=min_similarity)
+        
+        # Format results for response
+        formatted_results = []
+        for result in results:
+            pub = result['publication']
+            formatted_results.append({
+                "title": pub.title,
+                "link": pub.link,
+                "authors": pub.authors,
+                "published_date": pub.published_date,
+                "abstract": pub.abstract,
+                "relevance_score": result['relevance_score'],
+                "rank": result['rank']
+            })
+        
+        # Create response
+        response = SearchResponse(
+            results=formatted_results,
+            query=q,
+            total_results=len(formatted_results)
+        )
+        
+        return response.to_dict()
+        
+    except Exception as e:
+        print(f"Search error: {e}")
+        raise HTTPException(status_code=500, detail="Search failed")
+
+@app.get("/search/stats")
+async def get_search_stats():
+    """Get search engine statistics"""
+    return search_engine.get_search_stats()
 
 @app.get("/publications/{publication_id}")
 async def get_publication(publication_id: int):

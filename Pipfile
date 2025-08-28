@@ -16,6 +16,9 @@ fastapi = "*"
 scikit-learn = "*"
 uvicorn = "*"
 celery = "*"
+matplotlib = "*"
+seaborn = "*"
+pandas = "*"
 
 [dev-packages]
 

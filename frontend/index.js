@@ -4,12 +4,16 @@ class PublicationsApp {
     this.apiBaseUrl = "http://localhost:8000";
     this.currentPage = 1;
     this.pageSize = 10;
-    this.currentSearch = "";
-    this.currentAuthor = "";
     this.currentSort = "published_date";
     this.currentOrder = "desc";
     this.totalPublications = 0;
     this.totalPages = 0;
+
+    // Search engine state
+    this.isIntelligentSearchActive = false;
+    this.currentSearchQuery = "";
+    this.searchResults = [];
+    this.searchResultsLimit = 50;
 
     // Configure Axios defaults
     axios.defaults.baseURL = this.apiBaseUrl;
@@ -21,46 +25,47 @@ class PublicationsApp {
 
   init() {
     this.bindEvents();
-    this.loadPublicationsCount();
     this.loadPublications();
   }
 
   bindEvents() {
-    // Search functionality
-    document.getElementById("search-btn").addEventListener("click", () => {
-      this.currentSearch = document.getElementById("search-input").value.trim();
-      this.currentPage = 1;
-      this.loadPublications();
-    });
-
-    // Enter key in search input
+    // Intelligent search functionality
     document
-      .getElementById("search-input")
+      .getElementById("intelligent-search-btn")
+      .addEventListener("click", () => {
+        this.performIntelligentSearch();
+      });
+
+    // Enter key in intelligent search input
+    document
+      .getElementById("intelligent-search-input")
       .addEventListener("keypress", (e) => {
         if (e.key === "Enter") {
-          this.currentSearch = e.target.value.trim();
-          this.currentPage = 1;
-          this.loadPublications();
+          this.performIntelligentSearch();
         }
       });
 
-    // Author filter
-    document.getElementById("author-btn").addEventListener("click", () => {
-      this.currentAuthor = document
-        .getElementById("author-filter")
-        .value.trim();
-      this.currentPage = 1;
-      this.loadPublications();
-    });
-
-    // Enter key in author filter
+    // Clear search button
     document
-      .getElementById("author-filter")
-      .addEventListener("keypress", (e) => {
-        if (e.key === "Enter") {
-          this.currentAuthor = e.target.value.trim();
-          this.currentPage = 1;
-          this.loadPublications();
+      .getElementById("clear-search-btn")
+      .addEventListener("click", () => {
+        this.clearIntelligentSearch();
+      });
+
+    // Show all publications button
+    document
+      .getElementById("show-all-publications-btn")
+      .addEventListener("click", () => {
+        this.showAllPublications();
+      });
+
+    // Search results limit change
+    document
+      .getElementById("search-results-limit")
+      .addEventListener("change", (e) => {
+        this.searchResultsLimit = parseInt(e.target.value);
+        if (this.isIntelligentSearchActive && this.currentSearchQuery) {
+          this.performIntelligentSearch();
         }
       });
 
@@ -119,20 +124,143 @@ class PublicationsApp {
     document.querySelector('[data-size="10"]').classList.add("btn-secondary");
   }
 
-  async loadPublicationsCount() {
+  async performIntelligentSearch() {
+    const query = document
+      .getElementById("intelligent-search-input")
+      .value.trim();
+
+    if (!query) {
+      alert("Please enter a search query");
+      return;
+    }
+
+    this.showLoading(true);
+    this.currentSearchQuery = query;
+    this.isIntelligentSearchActive = true;
+
     try {
-      const response = await axios.get("/publications/count");
-      this.totalPublications = response.data.total_publications;
-      document.getElementById("total-count").textContent =
-        this.totalPublications.toLocaleString();
+      const response = await axios.get("/search", {
+        params: {
+          q: query,
+          top_k: this.searchResultsLimit,
+          min_similarity: 0.01,
+        },
+      });
+
+      const data = response.data;
+      this.searchResults = data.results;
+
+      // Display search results
+      this.displaySearchResults(data);
+
+      // Show search summary
+      this.showSearchSummary(data.search_stats);
     } catch (error) {
-      console.error("Error loading publications count:", error);
-      this.handleAxiosError(error, "Failed to load publications count");
-      document.getElementById("total-count").textContent = "Error";
+      console.error("Intelligent search failed:", error);
+      this.handleAxiosError(
+        error,
+        "Intelligent search failed. Please try again."
+      );
+    } finally {
+      this.showLoading(false);
     }
   }
 
+  displaySearchResults(data) {
+    const container = document.getElementById("publications-container");
+
+    if (data.results.length === 0) {
+      container.innerHTML = `
+        <div class="text-center">
+          <i class="fas fa-search fa-3x text-muted mb-3"></i>
+          <h4 class="text-muted">No publications found</h4>
+          <p class="text-muted">Try adjusting your search terms.</p>
+        </div>
+      `;
+      return;
+    }
+
+    const resultsHTML = data.results
+      .map(
+        (result, index) => `
+      <div class="publication-card search-result">
+        <div class="d-flex justify-content-between align-items-start mb-2">
+          <h5 class="publication-title mb-0" onclick="app.showPublicationModal(${index})">
+            ${this.escapeHtml(result.title)}
+          </h5>
+          <div class="search-meta">
+            <span class="badge bg-success me-2">
+              <i class="fas fa-star me-1"></i>${result.relevance_score}
+            </span>
+            <span class="badge bg-info">
+              <i class="fas fa-sort-numeric-up me-1"></i>${result.rank}
+            </span>
+          </div>
+        </div>
+        <div class="publication-authors">
+          <i class="fas fa-users me-1"></i>
+          ${result.authors.map((author) => this.escapeHtml(author)).join(", ")}
+        </div>
+        <div class="publication-date">
+          <i class="fas fa-calendar-alt me-1"></i>
+          ${this.escapeHtml(result.published_date)}
+        </div>
+        <div class="publication-abstract">
+          ${this.escapeHtml(result.abstract)}
+        </div>
+        <div class="publication-link">
+          <i class="fas fa-link me-1"></i>
+          <a href="${this.escapeHtml(
+            result.link
+          )}" target="_blank" class="text-decoration-none">
+            ${this.escapeHtml(result.link)}
+          </a>
+        </div>
+      </div>
+    `
+      )
+      .join("");
+
+    container.innerHTML = resultsHTML;
+
+    // Hide pagination for search results
+    document.getElementById("pagination").innerHTML = "";
+  }
+
+  showSearchSummary(stats) {
+    const summary = document.getElementById("search-results-summary");
+    const count = document.getElementById("search-results-count");
+    const queryDisplay = document.getElementById("search-query-display");
+
+    count.textContent = stats.total_results;
+    queryDisplay.textContent = this.currentSearchQuery;
+    summary.classList.remove("d-none");
+  }
+
+  clearIntelligentSearch() {
+    document.getElementById("intelligent-search-input").value = "";
+    this.isIntelligentSearchActive = false;
+    this.currentSearchQuery = "";
+    this.searchResults = [];
+
+    // Hide search summary
+    document.getElementById("search-results-summary").classList.add("d-none");
+
+    // Reset to default state
+    this.currentPage = 1;
+    this.loadPublications();
+  }
+
+  showAllPublications() {
+    this.clearIntelligentSearch();
+  }
+
   async loadPublications() {
+    // Don't load publications if intelligent search is active
+    if (this.isIntelligentSearchActive) {
+      return;
+    }
+
     this.showLoading(true);
     this.hideNoResults();
 
@@ -143,14 +271,6 @@ class PublicationsApp {
         sort_by: this.currentSort,
         sort_order: this.currentOrder,
       };
-
-      if (this.currentSearch) {
-        params.search = this.currentSearch;
-      }
-
-      if (this.currentAuthor) {
-        params.author = this.currentAuthor;
-      }
 
       const response = await axios.get("/publications", { params });
       const data = response.data;
@@ -329,8 +449,10 @@ class PublicationsApp {
   }
 
   goToPage(page) {
-    // Remove the validation that was preventing pagination from working
-    // if (page < 1 || page > this.totalPages) return;
+    // Don't paginate if intelligent search is active
+    if (this.isIntelligentSearchActive) {
+      return;
+    }
 
     console.log(`Navigating to page ${page}`); // Debug log
 
@@ -394,8 +516,6 @@ class PublicationsApp {
     const params = new URLSearchParams();
     if (this.currentPage > 1) params.set("page", this.currentPage);
     if (this.pageSize !== 10) params.set("size", this.pageSize);
-    if (this.currentSearch) params.set("search", this.currentSearch);
-    if (this.currentAuthor) params.set("author", this.currentAuthor);
     if (this.currentSort !== "published_date")
       params.set("sort", this.currentSort);
     if (this.currentOrder !== "desc") params.set("order", this.currentOrder);
@@ -412,14 +532,6 @@ class PublicationsApp {
 
     if (params.has("page")) this.currentPage = parseInt(params.get("page"));
     if (params.has("size")) this.pageSize = parseInt(params.get("size"));
-    if (params.has("search")) {
-      this.currentSearch = params.get("search");
-      document.getElementById("search-input").value = this.currentSearch;
-    }
-    if (params.has("author")) {
-      this.currentAuthor = params.get("author");
-      document.getElementById("author-filter").value = this.currentAuthor;
-    }
     if (params.has("sort")) this.currentSort = params.get("sort");
     if (params.has("order")) this.currentOrder = params.get("order");
   }

@@ -26,57 +26,78 @@
           <i class="fas fa-graduation-cap me-2"></i>
           Academic Publications
         </a>
-        <div class="navbar-nav ms-auto">
-          <span class="navbar-text">
-            <i class="fas fa-database me-1"></i>
-            <span id="total-count">Loading...</span> publications
-          </span>
-        </div>
       </div>
     </nav>
 
     <!-- Main Content -->
     <div class="container mt-4">
-      <!-- Search and Filters Section -->
-      <div class="row mb-4">
-        <div class="col-md-8">
-          <div class="input-group">
-            <span class="input-group-text">
-              <i class="fas fa-search"></i>
-            </span>
-            <input
-              type="text"
-              class="form-control"
-              id="search-input"
-              placeholder="Search publications by title or abstract..."
-            />
-            <button
-              class="btn btn-outline-secondary"
-              type="button"
-              id="search-btn"
-            >
-              Search
-            </button>
-          </div>
+      <!-- Intelligent Search Section -->
+      <div class="card mb-4">
+        <div class="card-header bg-info text-white">
+          <h5 class="mb-0">
+            <i class="fas fa-search me-2"></i>
+            Intelligent Search Engine
+          </h5>
         </div>
-        <div class="col-md-4">
-          <div class="input-group">
-            <span class="input-group-text">
-              <i class="fas fa-user"></i>
-            </span>
-            <input
-              type="text"
-              class="form-control"
-              id="author-filter"
-              placeholder="Filter by author..."
-            />
-            <button
-              class="btn btn-outline-secondary"
-              type="button"
-              id="author-btn"
-            >
-              Filter
-            </button>
+        <div class="card-body">
+          <div class="row">
+            <div class="col-md-8">
+              <div class="input-group">
+                <span class="input-group-text">
+                  <i class="fas fa-magnifying-glass"></i>
+                </span>
+                <input
+                  type="text"
+                  class="form-control"
+                  id="intelligent-search-input"
+                  placeholder="Search publications by topic, author, or content..."
+                />
+                <button
+                  class="btn btn-info"
+                  type="button"
+                  id="intelligent-search-btn"
+                >
+                  <i class="fas fa-search me-1"></i>Search
+                </button>
+              </div>
+            </div>
+            <div class="col-md-4">
+              <div class="d-flex gap-2">
+                <select class="form-select" id="search-results-limit">
+                  <option value="20">20 results</option>
+                  <option value="50" selected>50 results</option>
+                  <option value="100">100 results</option>
+                </select>
+                <button
+                  class="btn btn-outline-secondary"
+                  type="button"
+                  id="clear-search-btn"
+                >
+                  <i class="fas fa-times me-1"></i>Clear
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Search Results Summary -->
+          <div id="search-results-summary" class="mt-3 d-none">
+            <div class="alert alert-info">
+              <div class="row align-items-center">
+                <div class="col-md-6">
+                  <strong>Search Results:</strong>
+                  <span id="search-results-count">0</span> publications found
+                  for "<span id="search-query-display"></span>"
+                </div>
+                <div class="col-md-6 text-end">
+                  <button
+                    class="btn btn-sm btn-outline-primary"
+                    id="show-all-publications-btn"
+                  >
+                    <i class="fas fa-list me-1"></i>Show All Publications
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>
