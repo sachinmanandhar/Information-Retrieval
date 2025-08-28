@@ -7,6 +7,7 @@ import time
 import json
 import os
 import re
+import schedule
 
 class CoventryPublicationsCrawler:
     """Crawler for Coventry University School of Economics, Finance and Accounting publications."""
@@ -1252,5 +1253,32 @@ def run_crawler(headless: bool = True, max_pages: int = None, output_dir: str = 
         if crawler:
             crawler.close()
 
+def run_weekly_scheduler():
+    """Run the crawler once every week on Monday at 12:00 PM."""
+    print("Setting up weekly scheduler - crawler will run every Monday at 12:00 PM")
+    
+    def weekly_crawl():
+        print(f"\n{'='*50}")
+        print(f"Weekly crawl started at {time.strftime('%Y-%m-%d %H:%M:%S')}")
+        print(f"{'='*50}")
+        
+        try:
+            # Run the crawler
+            run_crawler(headless=True, max_pages=None, output_dir="data")
+            print(f"\nWeekly crawl completed successfully!")
+        except Exception as e:
+            print(f"Weekly crawl failed: {e}")
+    
+    # Schedule to run every Monday at 12:00 PM
+    schedule.every().monday.at("12:00").do(weekly_crawl)
+    
+    print("✓ Scheduler configured - crawler will run every Monday at 12:00 PM")
+    print("Press Ctrl+C to stop the scheduler")
+    
+    # Keep the scheduler running
+    while True:
+        schedule.run_pending()
+        time.sleep(1)
+
 if __name__ == "__main__":
-    run_crawler() 
+    run_weekly_scheduler() 
