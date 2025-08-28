@@ -394,6 +394,7 @@ class DocumentClassifier:
                 lemmatized = [self.lemmatizer.lemmatize(w) for w in filtered_tokens]
                 print(f"Lemmatized: {lemmatized}")
     
+    def classify_document(self, text):
         """Classify a new document."""
         if self.pipeline is None:
             raise ValueError("Model has not been trained yet. Call train_model() first.")

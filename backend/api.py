@@ -5,10 +5,15 @@ import json
 import os
 from pathlib import Path
 from search_engine import SimpleSearchEngine
+import sys
+
+# Add the classify directory to the path to import DocumentClassifier
+# sys.path.append(str(Path(__file__).parent.parent / "classify"))
+from classifier import DocumentClassifier
 
 app = FastAPI(
     title="Publications API",
-    description="A paginated API for listing academic publications with intelligent search",
+    description="A paginated API for listing academic publications with intelligent search and document classification",
     version="1.0.0"
 )
 
@@ -69,13 +74,45 @@ class SearchResponse:
 
     def to_dict(self):
         return {
-            "results": self.results,
+            "results": results,
             "search_stats": self.search_stats
         }
+
+# New response models for classification
+class TrainingResponse:
+    def __init__(self, accuracy: float, message: str, model_info: dict):
+        self.accuracy = accuracy
+        self.message = message
+        self.model_info = model_info
+
+    def to_dict(self):
+        return {
+            "accuracy": self.accuracy,
+            "message": self.message,
+            "model_info": self.model_info
+        }
+
+class ClassificationResponse:
+    def __init__(self, prediction: str, confidence: float, probabilities: dict, preprocessed_text: str = None):
+        self.prediction = prediction
+        self.confidence = confidence
+        self.probabilities = probabilities
+        self.preprocessed_text = preprocessed_text
+
+    def to_dict(self):
+        result = {
+            "prediction": self.prediction,
+            "confidence": self.confidence,
+            "probabilities": self.probabilities
+        }
+        if self.preprocessed_text:
+            result["preprocessed_text"] = self.preprocessed_text
+        return result
 
 # Global variables
 publications_data = []
 search_engine = SimpleSearchEngine()
+document_classifier = None  # Global classifier instance
 
 def load_publications():
     """Load publications from JSON file"""
@@ -113,13 +150,19 @@ async def startup_event():
 async def root():
     """Root endpoint"""
     return {
-        "message": "Publications API with Intelligent Search",
+        "message": "Publications API with Intelligent Search and Document Classification",
         "version": "1.0.0",
         "endpoints": {
             "publications": "/publications",
             "search": "/search",
             "health": "/health",
-            "search_stats": "/search/stats"
+            "search_stats": "/search/stats",
+            "classification": {
+                "train": "/classify/train",
+                "classify": "/classify/document",
+                "status": "/classify/status",
+                "features": "/classify/features"
+            }
         }
     }
 
@@ -270,6 +313,158 @@ async def get_publications_count():
     return {
         "total_publications": len(publications_data)
     }
+
+# New API endpoints for document classification
+
+@app.post("/classify/train")
+async def train_classification_model(
+    use_nltk: bool = Query(True, description="Use NLTK for advanced text processing"),
+    remove_stopwords: bool = Query(True, description="Remove stop words during preprocessing"),
+    use_stemming: bool = Query(False, description="Apply stemming to words"),
+    use_lemmatization: bool = Query(True, description="Apply lemmatization to words"),
+    test_size: float = Query(0.2, ge=0.1, le=0.5, description="Test set size for training"),
+    random_state: int = Query(42, description="Random seed for reproducibility")
+):
+    """
+    Train the document classification model with specified parameters
+    """
+    global document_classifier
+    
+    try:
+        print("Initializing document classifier...")
+        document_classifier = DocumentClassifier(
+            use_nltk=use_nltk,
+            remove_stopwords=remove_stopwords,
+            use_stemming=use_stemming,
+            use_lemmatization=use_lemmatization
+        )
+        
+        print("Training the model...")
+        accuracy = document_classifier.train_model(
+            test_size=test_size,
+            random_state=random_state,
+            compare_preprocessing=False  # Disable for API usage
+        )
+        
+        # Get model information
+        model_info = {
+            "use_nltk": use_nltk,
+            "remove_stopwords": remove_stopwords,
+            "use_stemming": use_stemming,
+            "use_lemmatization": use_lemmatization,
+            "test_size": test_size,
+            "random_state": random_state,
+            "total_documents": len(document_classifier.documents),
+            "categories": list(document_classifier.documents['category'].unique()),
+            "category_distribution": document_classifier.documents['category'].value_counts().to_dict()
+        }
+        
+        response = TrainingResponse(
+            accuracy=accuracy,
+            message="Model trained successfully!",
+            model_info=model_info
+        )
+        
+        return response.to_dict()
+        
+    except Exception as e:
+        print(f"Training error: {e}")
+        raise HTTPException(status_code=500, detail=f"Model training failed: {str(e)}")
+
+@app.post("/classify/document")
+async def classify_document(
+    text: str = Query(..., description="Text document to classify"),
+    include_preprocessing: bool = Query(False, description="Include preprocessed text in response")
+):
+    """
+    Classify a document using the trained model
+    """
+    global document_classifier
+    
+    if document_classifier is None:
+        raise HTTPException(
+            status_code=400, 
+            detail="Model not trained yet. Please call /classify/train first."
+        )
+    
+    if not text.strip():
+        raise HTTPException(status_code=400, detail="Text cannot be empty")
+    
+    try:
+        # Classify the document
+        result = document_classifier.classify_document(text)
+        
+        # Get preprocessed text if requested
+        preprocessed_text = None
+        if include_preprocessing and document_classifier.use_nltk:
+            preprocessed_text = document_classifier.preprocess_text(text)
+        
+        response = ClassificationResponse(
+            prediction=result['prediction'],
+            confidence=result['confidence'],
+            probabilities=result['probabilities'],
+            preprocessed_text=preprocessed_text
+        )
+        
+        return response.to_dict()
+        
+    except Exception as e:
+        print(f"Classification error: {e}")
+        raise HTTPException(status_code=500, detail=f"Document classification failed: {str(e)}")
+
+@app.get("/classify/status")
+async def get_classifier_status():
+    """
+    Get the current status of the document classifier
+    """
+    global document_classifier
+    
+    if document_classifier is None:
+        return {
+            "status": "not_trained",
+            "message": "Model has not been trained yet"
+        }
+    
+    return {
+        "status": "trained",
+        "message": "Model is ready for classification",
+        "model_info": {
+            "use_nltk": document_classifier.use_nltk,
+            "remove_stopwords": document_classifier.remove_stopwords,
+            "use_stemming": document_classifier.use_stemming,
+            "use_lemmatization": document_classifier.use_lemmatization,
+            "total_documents": len(document_classifier.documents),
+            "categories": list(document_classifier.documents['category'].unique()),
+            "category_distribution": document_classifier.documents['category'].value_counts().to_dict()
+        }
+    }
+
+@app.get("/classify/features")
+async def get_important_features(top_n: int = Query(10, ge=1, le=50, description="Number of top features to return")):
+    """
+    Get the most important features for each category
+    """
+    global document_classifier
+    
+    if document_classifier is None:
+        raise HTTPException(
+            status_code=400, 
+            detail="Model not trained yet. Please call /classify/train first."
+        )
+    
+    try:
+        # This will print the features, but we need to capture them
+        # For now, we'll return a message indicating the features were printed
+        document_classifier.analyze_features(top_n=top_n)
+        
+        return {
+            "message": f"Top {top_n} features for each category have been printed to console",
+            "note": "Feature analysis is currently displayed in console output"
+        }
+        
+    except Exception as e:
+        print(f"Feature analysis error: {e}")
+        raise HTTPException(status_code=500, detail=f"Feature analysis failed: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn
